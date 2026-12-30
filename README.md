@@ -68,7 +68,15 @@ git -C /opt/ca pull --ff-only || true
 
 ### 4. Environment variables and plugins
 
-Leave **Environment variables** empty: the script sets what it needs. Do not add pstack by hand on claude.ai, the script installs it.
+Leave **Environment variables** empty: the script sets what it needs.
+
+To use pstack's commands, such as `/poteto-mode`, add the plugin to your claude.ai account. Cloud sessions load plugins from there; [the docs](https://code.claude.com/docs/en/plugins/install) do not count on one installed by a script:
+
+1. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), select **Add**, then **Add marketplace**, and enter `cursor/plugins`.
+2. Add **pstack** from that marketplace.
+3. Start a new session.
+
+This applies to your whole account, including environments set up with `no-pstack`. Without it, pstack still works by asking for it in words ("use poteto mode"): the script installs its files and tells the agent where they are.
 
 Do not put secrets in the script or the variables. Anyone who uses the environment can read them.
 

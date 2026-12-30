@@ -26,7 +26,7 @@ for s in "$state"/*.status; do
   else echo "FAIL  module $(basename "$s" .status): $(cat "$s"), see ${s%.status}.log"; tail -n 5 "${s%.status}.log" | cut -c1-300 | sed 's/^/      | /'; rc=1; fi
 done
 if [ -e "$state/pstack.status" ]; then
-  check pstack bash -c 'claude plugin list | grep -A3 "pstack@cursor-plugins" | tr -d "\n" | grep enabled'
+  check "pstack installed" bash -c 'claude plugin list | grep -A3 "pstack@cursor-plugins" | tr -d "\n" | grep enabled'
   check "pstack models" grep -m1 budget "$claude/rules/pstack-models.md"
 fi
 if has logos; then

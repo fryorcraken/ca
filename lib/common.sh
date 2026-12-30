@@ -64,7 +64,7 @@ write_settings() {
 
 # User instructions for the session. Only the block between the markers is ours.
 write_claude_md() {
-  local file="$CLAUDE_HOME/CLAUDE.md" begin='<!-- BEGIN ca -->' end='<!-- END ca -->' s
+  local file="$CLAUDE_HOME/CLAUDE.md" begin='<!-- BEGIN ca -->' end='<!-- END ca -->' s pstack
   touch "$file"
   sed -i "/^$begin\$/,/^$end\$/d" "$file"
   {
@@ -75,6 +75,12 @@ write_claude_md() {
       s="$(basename "$s" .status)"
       echo "- Environment setup: the \`$s\` module $(cat "$CA_STATE/$s.status"). Log: \`$CA_STATE/$s.log\`. Run \`ca-doctor\` to see what is missing."
     done
+    pstack="$(find "$CLAUDE_HOME/plugins/cache/cursor-plugins/pstack" -path '*/skills/poteto-mode/SKILL.md' 2>/dev/null | sort -V | tail -n1 || true)"
+    if [ -n "$pstack" ]; then
+      pstack="${pstack%/skills/*}"
+      # shellcheck disable=SC2016  # Markdown
+      printf '## pstack\n\n- When the user asks for a pstack skill, such as "poteto mode", and it is not among your skills, read `%s/skills/<name>/SKILL.md` and follow it. If it calls for an agent type you do not have, give a general-purpose agent the instructions in `%s/agents/<name>.md`.\n\n' "$pstack" "$pstack"
+    fi
     # Imported, so /pstack:setup-pstack can still rewrite the rules file.
     [ ! -f "$CLAUDE_HOME/rules/pstack-models.md" ] || echo "@$CLAUDE_HOME/rules/pstack-models.md"
     echo "$end"
