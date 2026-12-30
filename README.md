@@ -1,3 +1,110 @@
 # Cloud Agents Setup script
 
 A modular script to setup cloud agent to work on my various domains.
+
+It prepares a [Claude Code cloud environment](https://code.claude.com/docs/en/cloud-environments) so that agents can build an app *and use it as a person would* to check their work.
+
+| Option | Installs | Agents check their work with |
+| --- | --- | --- |
+| `logos` | Nix with the Logos caches, Rust 1.98.1, a prebuilt Basecamp with its QML inspector | `ca-basecamp`: click, type and take screenshots in the real app, headless |
+| `android` | Android SDK, an emulator image | `ca-android`: the same, in an emulator |
+| *(always)* | [pstack](https://github.com/cursor/plugins/tree/main/pstack) and [its model choices](files/pstack-models.md) | |
+| `no-pstack` | leaves pstack out | |
+
+## Configure Claude Code cloud
+
+### 1. Open the dialog
+
+On [claude.ai/code](https://claude.ai/code), start a new session but do not send a message. Select the environment selector, the first control in the row under the message box, then **New environment**.
+
+To change an existing environment, hover over its row in the same list and select the settings icon.
+
+### 2. Network access
+
+Select **Limited**, keep **Allow package managers** checked, and paste the block for your option into **Allowed domains**, one domain per line. For both options, paste both.
+
+For `logos`:
+
+```
+github.com
+raw.githubusercontent.com
+cache.nix.logos.co
+cache.nixos.org
+releases.nixos.org
+static.rust-lang.org
+index.crates.io
+static.crates.io
+```
+
+For `android`:
+
+```
+github.com
+raw.githubusercontent.com
+dl.google.com
+```
+
+Two of these are never allowed by default: `cache.nix.logos.co` (prebuilt Logos packages) and `dl.google.com` (the Android SDK, and most of what Gradle gets from `maven.google.com`). The [docs](https://code.claude.com/docs/en/cloud-environments) list the others as allowed by **Allow package managers**, but [measurements in real sessions](https://github.com/pr0d1r2/claudinix/blob/main/docs/FACTS.md) found several refused until added by name. Listing them again does no harm.
+
+### 3. Setup script
+
+Paste this into **Setup script**, and keep the options you want on the last line:
+
+```bash
+#!/bin/bash
+set -e
+[ -d /opt/ca ] || git clone --depth 1 https://github.com/fryorcraken/ca /opt/ca
+git -C /opt/ca pull --ff-only || true
+/opt/ca/setup.sh logos android
+```
+
+| Last line | Result |
+| --- | --- |
+| `/opt/ca/setup.sh logos` | Logos and pstack |
+| `/opt/ca/setup.sh android` | Android and pstack |
+| `/opt/ca/setup.sh logos android` | both and pstack |
+| `/opt/ca/setup.sh logos no-pstack` | Logos only |
+
+### 4. Environment variables and plugins
+
+Leave **Environment variables** empty: the script sets what it needs. Do not add pstack by hand on claude.ai, the script installs it.
+
+Do not put secrets in the script or the variables. Anyone who uses the environment can read them.
+
+### 5. Save and check
+
+Select **Add environment** (or **Save changes**), pick the environment in the selector, and start a session with:
+
+> Run `ca-doctor` and show me its output.
+
+It checks the installed tools and the main download hosts, and names what is missing.
+
+To use the environment from the terminal with `claude --cloud`, choose it once with `/remote-env`.
+
+### Updating
+
+The result is cached for about two days if setup takes less than about five minutes. Changing the setup script or the allowed domains rebuilds it. To pick up a change in this repository sooner, edit the setup script; a comment is enough.
+
+## When something fails
+
+`setup.sh` exits 0 even if a module fails, because a failing setup script can stop the session from starting. The agent is told about the failure in `/root/.claude/CLAUDE.md`, and the logs are in `/var/lib/ca`. To retry inside a session: `/opt/ca/setup.sh logos`. Only an unknown option exits non-zero.
+
+Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment is cached. `logos` downloads the most: `logos android` took 212 seconds on 4 cores with a fast connection, and hit the deadline with a slow one (4 MB/s). If Basecamp is cut off, the next session finishes it in the background and tells the agent to wait. Separate environments for `logos` and `android` leave more room.
+
+## Add an option
+
+1. Write `modules/NAME.sh`. It runs as root under `set -euo pipefail`, with the helpers in [`lib/common.sh`](lib/common.sh).
+2. Write `files/NAME.md`: what an agent should know, added to its instructions.
+3. Add the name in [`setup.sh`](setup.sh).
+
+## Tests
+
+`tests/android.sh` builds a small app, then installs and uses it in the emulator. Run it after `setup.sh android`.
+
+## Notes
+
+- **Nix and GitHub.** The cloud refuses the source archives that Nix `github:` inputs download. `ca-nix-prefetch` fetches the same revisions over git and adds them to the Nix store, where Nix finds them by hash. A session-start hook runs it on the session's repository.
+- **Emulator without KVM.** `ca-android` uses KVM if the VM has it and software emulation otherwise. On 4 cores without KVM, an API 34 emulator took 5 to 6 minutes to boot, and each look at the screen or tap by text about 20 seconds. Host rendering crashes there, so Android renders itself.
+- **Cache keys.** The `public:` key in logos-basecamp's `flake.nix` does not match `cache.nix.logos.co/public`. The ones in [`modules/nix.sh`](modules/nix.sh) do, checked against live signatures.
+- The `android` option accepts the Android SDK licence.
+- `CA_ANDROID_API`, `CA_ANDROID_ABI`, `CA_ANDROID_PLATFORM`, `CA_ANDROID_BUILD_TOOLS` and `CA_RUST_VERSION` change versions; set them in front of `setup.sh`.

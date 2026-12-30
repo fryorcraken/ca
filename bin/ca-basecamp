@@ -1,0 +1,126 @@
+#!/usr/bin/env node
+// Drive a running Logos Basecamp through its QML inspector, from the shell.
+import net from "node:net";
+import { spawn } from "node:child_process";
+import { closeSync, openSync, readFileSync, writeFileSync } from "node:fs";
+
+const USAGE = `usage: ca-basecamp COMMAND
+  start [CMD...]      run CMD headless in the background and wait for the
+                      inspector (default: nix run .)
+  stop                stop what start launched
+  log [N]             last N lines of the app's log (default 50)
+  shot [FILE]         screenshot to FILE (default /tmp/basecamp.png)
+  list                visible buttons, inputs and other controls
+  texts               every visible text
+  click TEXT          click the element with this text
+  type TEXT           type into the focused element
+  wait TEXT [SECS]    wait until TEXT is on screen (default 30)
+  raw COMMAND [JSON]  any inspector command, e.g. raw getTree '{"depth":3}'
+texts, wait and click also reach elements hidden under a dialog: check with shot.
+The port is QML_INSPECTOR_PORT (default 3768).`;
+
+const port = Number(process.env.QML_INSPECTOR_PORT || 3768);
+const LOG = `/tmp/ca-basecamp-${port}.log`;
+const PID = `/tmp/ca-basecamp-${port}.pid`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fail = (msg) => { console.error(`ca-basecamp: ${msg}`); process.exit(1); };
+
+function send(command, params = {}) {
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection({ host: "127.0.0.1", port });
+    let buf = "";
+    sock.setTimeout(20000, () => sock.destroy(new Error(`${command}: no answer in 20 s`)));
+    sock.on("connect", () => sock.write(JSON.stringify({ id: 1, command, params }) + "\n"));
+    sock.on("data", (d) => {
+      buf += d;
+      const end = buf.indexOf("\n");
+      if (end < 0) return;
+      sock.destroy();
+      const msg = JSON.parse(buf.slice(0, end));
+      if (msg.error) reject(new Error(msg.error)); else resolve(msg);
+    });
+    sock.on("error", (e) => reject(e.code === "ECONNREFUSED"
+      ? new Error(`no app is listening on port ${port}; run: ca-basecamp start`) : e));
+  });
+}
+
+// Every visible node, parents before children.
+function* visible(node) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) { for (const n of node) yield* visible(n); return; }
+  if (node.visible === false) return;
+  yield node;
+  for (const v of Object.values(node)) if (v && typeof v === "object") yield* visible(v);
+}
+async function texts() {
+  const out = new Set();
+  for (const n of visible(await send("getTree", { depth: 100 }))) {
+    for (const k of ["text", "title", "label", "placeholderText"]) {
+      if (typeof n[k] === "string" && n[k].trim()) out.add(n[k].trim());
+    }
+  }
+  return [...out];
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+const [cmd, ...args] = process.argv.slice(2);
+const commands = {
+  async start() {
+    const argv = args.length ? args : ["nix", "run", "."];
+    if (await send("getTree", { depth: 0 }).then(() => true, () => false)) {
+      fail(`something already answers on port ${port}; run: ca-basecamp stop`);
+    }
+    const fd = openSync(LOG, "w");
+    const child = spawn(argv[0], argv.slice(1), {
+      detached: true, // its own process group, so stop reaches every child
+      stdio: ["ignore", fd, fd],
+      env: { QT_QPA_PLATFORM: "offscreen", QT_FORCE_STDERR_LOGGING: "1", LOGOS_NO_SCHEME_REGISTER: "1",
+        ...process.env, QML_INSPECTOR_PORT: String(port) },
+    });
+    child.on("error", (e) => fail(e.message));
+    closeSync(fd);
+    writeFileSync(PID, String(child.pid));
+    child.unref();
+    const limit = Number(process.env.CA_START_TIMEOUT || 540) * 1000;
+    for (const t0 = Date.now(); Date.now() - t0 < limit; await sleep(1000)) {
+      if (!alive(child.pid)) fail(`the app exited; see: ca-basecamp log`);
+      if (await send("getTree", { depth: 0 }).then(() => true, () => false)) {
+        console.log(`running, inspector on port ${port}, log ${LOG}`);
+        return;
+      }
+    }
+    fail(`no inspector after ${limit / 1000} s; still building? see: ca-basecamp log`);
+  },
+  async stop() {
+    let pid;
+    try { pid = Number(readFileSync(PID, "utf8")); } catch { fail("nothing was started"); }
+    for (const sig of ["SIGTERM", "SIGKILL"]) {
+      try { process.kill(-pid, sig); } catch { break; }
+      await sleep(3000);
+    }
+    writeFileSync(PID, "");
+  },
+  async log() {
+    console.log(readFileSync(LOG, "utf8").trimEnd().split("\n").slice(-Number(args[0] || 50)).join("\n"));
+  },
+  async shot() {
+    const file = args[0] || "/tmp/basecamp.png";
+    const { image, width, height } = await send("screenshot");
+    writeFileSync(file, Buffer.from(image, "base64"));
+    console.log(`${file} ${width}x${height}`);
+  },
+  async list() { console.log(JSON.stringify(await send("listInteractive"), null, 1)); },
+  async texts() { console.log((await texts()).join("\n")); },
+  async click() { console.log(JSON.stringify(await send("findAndClick", { text: args.join(" ") }))); },
+  async type() { console.log(JSON.stringify(await send("sendKeys", { text: args.join(" ") }))); },
+  async wait() {
+    const limit = Number(args[1] || 30) * 1000;
+    for (const t0 = Date.now(); Date.now() - t0 < limit; await sleep(500)) {
+      if ((await texts()).some((t) => t.includes(args[0]))) return;
+    }
+    fail(`"${args[0]}" did not appear in ${limit / 1000} s`);
+  },
+  async raw() { console.log(JSON.stringify(await send(args[0], JSON.parse(args[1] || "{}")), null, 1)); },
+};
+if (!Object.hasOwn(commands, cmd ?? "")) { console.error(USAGE); process.exit(2); }
+try { await commands[cmd](); process.exit(0); } catch (e) { fail(e.message); }

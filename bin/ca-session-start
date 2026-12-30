@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# SessionStart hook for cloud sessions: make the session's repository usable
+# with Nix. Its output is added to the agent's context.
+[ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+
+# Nix refuses a shallow clone.
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
+  git fetch --quiet --unshallow || echo "git fetch --unshallow failed: Nix may refuse this clone"
+fi
+
+if [ ! -e /opt/basecamp-dev ]; then
+  setsid nohup ca-basecamp-build >/tmp/ca-basecamp-build.log 2>&1 </dev/null &
+  echo "The environment setup ran out of time before Basecamp was ready. It is being finished in the background: wait for 'done' in /tmp/ca-basecamp-build.log before running a Basecamp app."
+fi
+
+# A few seconds when nothing changed since the last run.
+if [ -n "$(git ls-files '*flake.lock' 'flake.lock' 2>/dev/null)" ]; then
+  timeout 540 ca-nix-prefetch . 2>&1 | tail -n 20
+fi
+exit 0

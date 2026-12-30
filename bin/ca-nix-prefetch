@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Make a flake's `github:` inputs available without GitHub archive downloads.
+#
+# In a Claude Code cloud session GitHub returns 403 for source archives of
+# repositories not attached to the session, and Nix fetches `github:` inputs as
+# archives. Plain git fetches are allowed. A locked input's store path depends
+# only on its narHash, so fetching the same revision over git puts it where Nix
+# already looks, and the archive is never requested.
+#
+# Usage: ca-nix-prefetch [DIR | FLAKE.LOCK | https://github.com/OWNER/REPO[@REF]]...
+#   DIR: every flake.lock below it (default: the current directory).
+# Exit: 0 if every input is in the store, 1 if any could not be provided.
+set -uo pipefail
+
+jobs="${CA_PREFETCH_JOBS:-8}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+locks=()
+[ $# -gt 0 ] || set -- .
+for arg in "$@"; do
+  case "$arg" in
+    https://*)
+      url="${arg%@*}"; ref=()
+      [ "$url" = "$arg" ] || ref=(--branch "${arg##*@}")
+      dir="$work/repo${#locks[@]}"
+      git clone --quiet --depth 1 "${ref[@]}" "$url" "$dir" || exit 1
+      locks+=("$dir/flake.lock") ;;
+    *)
+      if [ -d "$arg" ]; then
+        while IFS= read -r f; do locks+=("$f"); done < <(
+          find "$arg" -name flake.lock -not -path '*/.git/*' -not -path '*/node_modules/*')
+      else
+        locks+=("$arg")
+      fi ;;
+  esac
+done
+[ "${#locks[@]}" -gt 0 ] || { echo "ca-nix-prefetch: no flake.lock found"; exit 0; }
+
+# One line per distinct source: narHash owner repo rev
+jq -r '.nodes[].locked? // empty
+       | select(.type == "github" and .narHash != null)
+       | [.narHash, .owner, .repo, .rev] | @tsv' "${locks[@]}" | sort -u -k1,1 >"$work/hashes"
+total="$(wc -l <"$work/hashes")"
+[ "$total" -gt 0 ] || { echo "ca-nix-prefetch: no github inputs"; exit 0; }
+
+# The store path each source must have.
+cut -f1 "$work/hashes" | xargs nix hash convert --hash-algo sha256 --to nix32 |
+  while IFS= read -r h; do nix-store --print-fixed-path --recursive sha256 "$h" source; done >"$work/paths"
+paste "$work/paths" "$work/hashes" >"$work/inputs"
+
+missing() { # the inputs whose path is not in the store yet
+  cut -f1 "$work/inputs" | xargs nix-store --check-validity --print-invalid 2>/dev/null |
+    sort >"$work/invalid"
+  sort "$work/inputs" | join -t "$(printf '\t')" - "$work/invalid"
+}
+
+missing >"$work/todo"
+absent="$(wc -l <"$work/todo")"
+
+# Skip what a binary cache holds (nixpkgs, most CI-built Logos revisions): Nix
+# downloads those itself, by narHash, and only when an evaluation needs them.
+if [ "$absent" -gt 0 ]; then
+  nix config show substituters | tr ' ' '\n' | grep '^https://' | while IFS= read -r cache; do
+    sed -E "s|^/nix/store/([a-z0-9]{32}).*|url = \"${cache%/}/\1.narinfo\"\noutput = /dev/null|" \
+      <(cut -f1 "$work/todo")
+  done >"$work/curl"
+  curl --silent --head --parallel --parallel-max 40 --connect-timeout 10 --max-time 60 \
+    --write-out '%{http_code} %{url}\n' --config "$work/curl" 2>/dev/null |
+    sed -nE 's|^200 .*/([a-z0-9]{32})\.narinfo$|/nix/store/\1-source|p' | sort -u >"$work/cached"
+  sort "$work/todo" | join -t "$(printf '\t')" -v1 - "$work/cached" >"$work/uncached"
+  mv "$work/uncached" "$work/todo"
+fi
+uncached="$(wc -l <"$work/todo")"
+
+# The rest come over git: one fetch per repository, for all its revisions.
+# shellcheck disable=SC2329  # called through xargs
+fetch_repo() {
+  local slug="$1" dir path hash rev out got rc=0
+  dir="$work/git/$slug"
+  awk -F'\t' -v s="$slug" '$3 "/" $4 == s' "$work/todo" >"$dir.todo"
+  git init --quiet --bare "$dir"
+  cut -f5 "$dir.todo" | xargs git -C "$dir" fetch --quiet --depth 1 "https://github.com/$slug" 2>"$dir.err"
+  while IFS=$'\t' read -r path hash _ _ rev; do
+    out="$dir.out/$rev/source"
+    mkdir -p "$out"
+    # git archive is what GitHub's archives are made with, so the hash agrees.
+    if ! git -C "$dir" archive "$rev" 2>>"$dir.err" | tar -x -C "$out"; then
+      echo "FAIL $slug@${rev:0:8}: $(tail -n1 "$dir.err")"; rc=1; continue
+    fi
+    got="$(nix-store --add-fixed --recursive sha256 "$out")"
+    if [ "$got" != "$path" ]; then
+      echo "FAIL $slug@${rev:0:8}: the git tree does not match the lock's narHash $hash"; rc=1
+    fi
+    rm -rf "$out"
+  done <"$dir.todo"
+  return "$rc"
+}
+export -f fetch_repo
+export work
+
+rc=0
+: >"$work/out"
+if [ "$uncached" -gt 0 ]; then
+  cut -f3 "$work/todo" | sort -u | while IFS= read -r o; do mkdir -p "$work/git/$o"; done
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  awk -F'\t' '{print $3 "/" $4}' "$work/todo" | sort -u |
+    xargs -n1 -P"$jobs" bash -c 'fetch_repo "$1"' _ >"$work/out" || rc=1
+  cat "$work/out" >&2
+fi
+echo "ca-nix-prefetch: $total sources in ${#locks[@]} lock file(s): $((total - absent)) present," \
+  "$((absent - uncached)) in a binary cache, $uncached over git," \
+  "$(grep -c '^FAIL' "$work/out") failed (${SECONDS}s)"
+exit "$rc"

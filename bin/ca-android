@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Run an Android emulator and use an app in it as a person would.
+set -uo pipefail
+
+export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+port="${CA_ANDROID_PORT:-5554}"
+log="/tmp/ca-android-$port.log"
+adb="$ANDROID_HOME/platform-tools/adb"
+read -r api abi <"$ANDROID_HOME/ca-image"
+
+usage() {
+  cat >&2 <<'E2'
+usage: ca-android COMMAND
+  start             boot the emulator in the background and return at once
+  wait [SECS]       wait until it is ready to use (default 540)
+  status            stopped, booting or ready
+  install APK       install an app
+  launch PACKAGE    open an app
+  shot [FILE]       screenshot (default /tmp/android.png)
+  texts             visible texts and content descriptions, with positions
+  tap TEXT          tap the element with this text or description
+  tap X Y           tap a point
+  type TEXT         type into the focused field
+  key NAME          press a key: BACK, HOME, ENTER, ...
+  expect TEXT [S]   wait until TEXT is on screen (default 60)
+  logs [PACKAGE]    recent warnings and errors, or an app's whole log
+  stop              shut down, keeping installed apps
+  wipe              shut down and forget everything
+Anything else goes through plain adb.
+E2
+  exit 2
+}
+die() { echo "ca-android: $*" >&2; exit 1; }
+dev() { "$adb" -s "emulator-$port" "$@"; }
+running() { pgrep -f "qemu-system.* -port $port( |\$)" >/dev/null; }
+booted() { [ "$(timeout 20 "$adb" -s "emulator-$port" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; }
+
+make_avd() {
+  local avd="$ANDROID_AVD_HOME/ca.avd"
+  [ -f "$avd/config.ini" ] && return
+  mkdir -p "$avd"
+  printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-%s\n' "$avd" "$api" >"$ANDROID_AVD_HOME/ca.ini"
+  cat >"$avd/config.ini" <<E2
+AvdId=ca
+abi.type=$abi
+hw.cpu.arch=$abi
+hw.cpu.ncore=4
+hw.ramSize=3072
+hw.lcd.width=720
+hw.lcd.height=1280
+hw.lcd.density=320
+hw.keyboard=yes
+hw.gpu.enabled=yes
+hw.audioInput=no
+hw.audioOutput=no
+hw.camera.back=none
+hw.camera.front=none
+disk.dataPartition.size=2G
+image.sysdir.1=system-images/android-$api/aosp_atd/$abi/
+tag.id=aosp_atd
+E2
+}
+
+start() {
+  running && { echo "already running"; return; }
+  make_avd
+  local accel=(-accel on -gpu swiftshader_indirect)
+  if [ ! -w /dev/kvm ]; then
+    # Slow but it works. Google's emulator wants to be told twice. Rendering on
+    # the host segfaults without KVM (emulator 37.3.10), so Android does it.
+    accel=(-accel off -gpu guest)
+    export ANDROID_I_WANT_MY_TCG=yes
+    echo "no KVM here: software emulation, expect a boot of several minutes"
+  fi
+  setsid nohup "$ANDROID_HOME/emulator/emulator" -avd ca -port "$port" "${accel[@]}" \
+    -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics \
+    >"$log" 2>&1 </dev/null &
+  sleep 5
+  running || { tail -n 5 "$log" >&2; die "the emulator did not start, see $log"; }
+  echo "booting, log $log"
+}
+
+wait_ready() {
+  local end=$((SECONDS + ${1:-540}))
+  until booted; do
+    running || { tail -n 5 "$log" >&2; die "the emulator is not running"; }
+    [ "$SECONDS" -lt "$end" ] || die "still booting; run 'ca-android wait' again"
+    sleep 3
+  done
+  # Slow emulation triggers "app isn't responding" dialogs over the app. Hide
+  # them. The first commands after boot can still fail.
+  until dev shell settings put global hide_error_dialogs 1 >/dev/null 2>&1; do
+    running || { tail -n 5 "$log" >&2; die "the emulator died, see $log"; }
+    [ "$SECONDS" -lt "$end" ] || die "booted, but not answering; run 'ca-android wait' again"
+    sleep 3
+  done
+  # ATD images do not draw apps by default, which would make screenshots blank.
+  dev shell setprop debug.hwui.drawing_enabled 1
+  for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+    dev shell settings put global "$s" 0
+  done
+  dev shell input keyevent KEYCODE_WAKEUP
+  dev shell wm dismiss-keyguard
+  echo ready
+}
+
+# One line per labelled element: X Y TEXT
+texts() {
+  local xml
+  dev shell uiautomator dump /sdcard/ca.xml >/dev/null 2>&1
+  xml="$(dev exec-out cat /sdcard/ca.xml)"
+  python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+try:
+    root = ET.fromstring(sys.stdin.buffer.read())
+except ET.ParseError:
+    sys.exit("ca-android: no UI to read yet, try again")
+for n in root.iter("node"):
+    label = n.get("text") or n.get("content-desc")
+    if label:
+        a, b, c, d = map(int, re.findall(r"-?\d+", n.get("bounds")))
+        print((a + c) // 2, (b + d) // 2, label.replace("\n", " "))
+' <<<"$xml"
+}
+
+tap() {
+  if [ $# = 2 ] && [[ "$1$2" =~ ^[0-9]+$ ]]; then dev shell input tap "$1" "$2"; return; fi
+  local want="$*" found
+  found="$(texts)" || exit 1
+  # An exact label first, then a part of one, ignoring case.
+  found="$(awk -v want="$want" '
+    { x = $1; y = $2; $1 = $2 = ""; sub(/^ +/, ""); l = tolower($0); w = tolower(want) }
+    l == w && !e { e = x " " y } index(l, w) && !p { p = x " " y }
+    END { print e ? e : p }' <<<"$found")"
+  [ -n "$found" ] || die "nothing on screen says '$want'"
+  # shellcheck disable=SC2086
+  dev shell input tap $found
+  echo "tapped $found"
+}
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  start) start ;;
+  wait) wait_ready "$@" ;;
+  status) if ! running; then echo stopped; elif booted; then echo ready; else echo booting; fi ;;
+  install) [ $# = 1 ] || usage; dev install -r -t -g "$1" ;;
+  launch)
+    [ $# = 1 ] || usage
+    activity="$(dev shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$1" | tail -n 1 | tr -d '\r')"
+    [[ "$activity" == */* ]] || die "$1 is not installed, or has no launcher activity"
+    dev shell am start -n "$activity" ;;
+  shot) f="${1:-/tmp/android.png}"; dev exec-out screencap -p >"$f" && [ -s "$f" ] && echo "$f" ;;
+  texts) texts ;;
+  tap) [ $# -gt 0 ] || usage; tap "$@" ;;
+  type) dev shell input text "$(printf %q "${*// /%s}")" ;;
+  key) [ $# = 1 ] || usage; dev shell input keyevent "KEYCODE_${1#KEYCODE_}" ;;
+  expect)
+    [ $# -gt 0 ] || usage
+    end=$((SECONDS + ${2:-60}))
+    until texts 2>/dev/null | cut -d' ' -f3- | grep -qiF -- "$1"; do
+      [ "$SECONDS" -lt "$end" ] || die "'$1' did not appear"
+      sleep 1
+    done ;;
+  logs)
+    if [ $# = 0 ]; then dev logcat -d -t 200 '*:W'
+    else pid="$(dev shell pidof "$1" | tr -d '\r')"; [ -n "$pid" ] || die "$1 is not running"; dev logcat -d --pid="$pid"; fi ;;
+  stop | wipe)
+    if running; then
+      dev emu kill >/dev/null 2>&1
+      for _ in $(seq 30); do running || break; sleep 1; done
+      running && pkill -f "qemu-system.* -port $port( |\$)"
+    fi
+    [ "$cmd" = stop ] || rm -rf "$ANDROID_AVD_HOME/ca.avd" ;;
+  *) usage ;;
+esac

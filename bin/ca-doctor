@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Check what setup.sh installed. Exit 1 if anything is missing.
+set -uo pipefail
+state="${CA_STATE:-/var/lib/ca}"
+claude="${CLAUDE_HOME:-$HOME/.claude}"
+rc=0
+check() { # NAME COMMAND...
+  local name="$1" out; shift
+  if out="$(timeout 30 "$@" 2>&1)"; then echo "ok    $name: $(head -n1 <<<"$out")"
+  else echo "FAIL  $name: $(tail -n1 <<<"$out")"; rc=1; fi
+}
+reach() { # HOST URL
+  local code
+  code="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$2" 2>/dev/null)"
+  case "$code" in
+    2* | 3*) echo "ok    network: $1" ;;
+    *) echo "FAIL  network: $1 ($code). Is it in the environment's allowed domains?"; rc=1 ;;
+  esac
+}
+has() { grep -qx "$1" "$state/profiles" 2>/dev/null; }
+
+for s in "$state"/*.status; do
+  [ -e "$s" ] || { echo "FAIL  setup.sh has not run"; exit 1; }
+  if grep -qx ok "$s"; then echo "ok    module $(basename "$s" .status)"
+  else echo "FAIL  module $(basename "$s" .status): $(cat "$s"), see ${s%.status}.log"; rc=1; fi
+done
+if [ -e "$state/pstack.status" ]; then
+  check pstack bash -c 'claude plugin list | grep -A3 "pstack@cursor-plugins" | tr -d "\n" | grep enabled'
+  check "pstack models" grep -m1 budget "$claude/rules/pstack-models.md"
+fi
+if has logos; then
+  check nix nix --version
+  check rust cargo --version
+  check basecamp ls /opt/basecamp-dev/bin/logos-basecamp-dev
+  check "test framework" ls /opt/logos-qt-mcp/test-framework/framework.mjs
+  reach cache.nixos.org https://cache.nixos.org/nix-cache-info
+  reach cache.nix.logos.co https://cache.nix.logos.co/public/nix-cache-info
+fi
+if has android; then
+  check adb adb version
+  check "emulator image" cat /opt/android-sdk/ca-image
+  check java java -version
+  if [ -w /dev/kvm ]; then echo "ok    KVM"; else echo "note  no KVM: the emulator works, slowly"; fi
+  reach dl.google.com https://dl.google.com/android/repository/repository2-3.xml
+fi
+exit "$rc"

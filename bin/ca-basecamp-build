@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Build Basecamp master with its QML inspector, and the UI test framework. Both
+# normally come whole from the Logos cache. Safe to interrupt and run again.
+set -euo pipefail
+exec 9>/tmp/ca-basecamp-build.lock
+flock 9 # one at a time
+
+src=/opt/logos-basecamp
+if [ -d "$src/.git" ]; then
+  git -C "$src" fetch --quiet --depth 1 origin HEAD
+  git -C "$src" reset --quiet --hard FETCH_HEAD
+else
+  git clone --quiet --depth 1 https://github.com/logos-co/logos-basecamp "$src"
+fi
+git -C "$src" log -1 --format='basecamp %h %cs'
+
+ca-nix-prefetch "$src/flake.lock"
+flake="git+file://$src?shallow=1"
+nix build "$flake#logos-qt-mcp" -o /opt/logos-qt-mcp
+nix build "$flake#dev" -o /opt/basecamp-dev
+echo "done"
