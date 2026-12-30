@@ -49,14 +49,14 @@ Three of these are never allowed by default: `cache.nix.logos.co` (prebuilt Logo
 
 ### 3. Setup script
 
-Paste this into **Setup script**, and keep the options you want on the last line:
+Paste this into **Setup script**, and put the options you want on the last line. They must match the domains you allowed in step 2:
 
 ```bash
 #!/bin/bash
 set -e
 [ -d /opt/ca ] || git clone --depth 1 https://github.com/fryorcraken/ca /opt/ca
 git -C /opt/ca pull --ff-only || true
-/opt/ca/setup.sh logos android
+/opt/ca/setup.sh logos
 ```
 
 | Last line | Result |
@@ -92,7 +92,18 @@ To use the environment from the terminal with `claude --cloud`, choose it once w
 
 ### Updating
 
-The result is cached for about two days if setup takes less than about five minutes. Changing the setup script or the allowed domains rebuilds it. To pick up a change in this repository sooner, edit the setup script; a comment is enough.
+The result is cached for about two days if setup takes less than about five minutes. Changing the setup script or the allowed domains rebuilds it. To pick up a change in this repository sooner, edit the setup script; a comment such as `# rebuild 1` is enough. Only new sessions get the new version.
+
+## Use it in a project
+
+A [project](https://code.claude.com/docs/en/claude-projects) on claude.ai runs its threads in one environment. For a new or an existing project:
+
+1. In **Project settings > Environment**, choose the environment configured above, and add the repositories you work on.
+2. Add the instruction from [Prepare a Logos repository](#prepare-a-logos-repository) to each Logos repository's `CLAUDE.md`. Threads read that file, but do not run the repository's hooks.
+3. Start a new thread. Threads that are already running keep their old setup.
+4. Check it with:
+
+   > Without fixing anything, run `ca-doctor` and show me its full output. Then tell me whether you had already run `ca-session-start`, and whether you have a `poteto-mode` skill.
 
 ## When something fails
 
@@ -100,9 +111,17 @@ The result is cached for about two days if setup takes less than about five minu
 
 Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment is cached. `logos` downloads the most: `logos android` took 212 seconds on 4 cores with a fast connection, and hit the deadline with a slow one (4 MB/s). If Basecamp is cut off, `ca-session-start` finishes it in the background of each session. Separate environments for `logos` and `android` leave more room.
 
-## Prepare a Logos repository automatically
+## Prepare a Logos repository
 
-A cloud session only runs hooks from its repository or organization, not ones a setup script writes. So the agent is instructed to run `ca-session-start` itself. To make it certain for a repository, add this to its `.claude/settings.json`; it does nothing on machines without this setup:
+`ca-session-start` must run once per session in a Logos repository, before Nix is used. The setup tells the agent so in the VM's own `CLAUDE.md`. To make sure, commit both of these to the repository.
+
+In `CLAUDE.md`, which sessions and project threads read:
+
+```markdown
+- In a Claude cloud session, before any Nix command, run `ca-session-start` in this repository if it is installed (`command -v ca-session-start`), with a 10-minute timeout. Do it once per session.
+```
+
+In `.claude/settings.json`, a hook that runs it without relying on the agent. It does nothing on machines without this setup:
 
 ```json
 {
@@ -118,7 +137,7 @@ A cloud session only runs hooks from its repository or organization, not ones a 
 }
 ```
 
-These hooks do not run in sessions with several repositories or in a project's cloud threads.
+The hook does not run in sessions with several repositories or in a project's threads. Hooks written by a setup script do not run at all.
 
 ## Add an option
 
