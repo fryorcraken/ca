@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Build Basecamp master with its QML inspector, and the UI test framework. Both
 # normally come whole from the Logos cache. Safe to interrupt and run again.
+#
+# Usage: ca-basecamp-build [--compile]
+#   Without --compile, stop at once if a package cannot come from a cache:
+#   compiling them takes far longer than the setup may.
 set -euo pipefail
+no_compile=(--max-jobs 0 --option fallback false)
+[ "${1:-}" != --compile ] || no_compile=()
 exec 9>/tmp/ca-basecamp-build.lock
 flock 9 # one at a time
 
@@ -16,6 +22,15 @@ git -C "$src" log -1 --format='basecamp %h %cs'
 
 ca-nix-prefetch "$src/flake.lock"
 flake="git+file://$src?shallow=1"
-nix build "$flake#logos-qt-mcp" -o /opt/logos-qt-mcp
-nix build "$flake#dev" -o /opt/basecamp-dev
+build() { # OUTPUT LINK
+  nix build "${no_compile[@]}" "$flake#$1" -o "$2" && return
+  echo "$1 could not be downloaded whole from the caches. Run ca-doctor to check the allowed domains."
+  echo "If they are all reachable, the caches do not have this revision: ca-basecamp-build --compile"
+  return 1
+}
+build logos-qt-mcp /opt/logos-qt-mcp
+build dev /opt/basecamp-dev
+# Building is the last step of the logos module, so it is now complete.
+status="${CA_STATE:-/var/lib/ca}/logos.status"
+[ ! -e "$status" ] || echo ok >"$status"
 echo "done"

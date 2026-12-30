@@ -29,6 +29,7 @@ has() { [[ " ${profiles[*]-} " == *" $1 "* ]]; }
 [ "$(id -u)" = 0 ] || { echo "setup.sh: must run as root" >&2; exit 2; }
 mkdir -p "$CA_STATE" "$CA_BIN" "$CLAUDE_HOME/skills"
 rm -f "$CA_STATE"/*.log "$CA_STATE"/*.status
+rm -f /tmp/ca-session-start.ran /tmp/ca-basecamp-build.log # not from an earlier session
 printf '%s\n' "${profiles[@]-}" >"$CA_STATE/profiles"
 
 # Everything else needs the packages from base.

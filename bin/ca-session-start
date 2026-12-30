@@ -3,6 +3,7 @@
 # with Nix. Its output is added to the agent's context.
 [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+touch /tmp/ca-session-start.ran
 
 # Nix refuses a shallow clone.
 if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = true ]; then
@@ -11,7 +12,7 @@ fi
 
 if [ ! -e /opt/basecamp-dev ]; then
   setsid nohup ca-basecamp-build >/tmp/ca-basecamp-build.log 2>&1 </dev/null &
-  echo "The environment setup ran out of time before Basecamp was ready. It is being finished in the background: wait for 'done' in /tmp/ca-basecamp-build.log before running a Basecamp app."
+  echo "The environment setup did not finish Basecamp. It is being finished in the background: wait for 'done' in /tmp/ca-basecamp-build.log before running a Basecamp app. If it fails, the log says what to do."
 fi
 
 # A few seconds when nothing changed since the last run.

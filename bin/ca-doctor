@@ -9,9 +9,10 @@ check() { # NAME COMMAND...
   if out="$(timeout 30 "$@" 2>&1)"; then echo "ok    $name: $(head -n1 <<<"$out")"
   else echo "FAIL  $name: $(tail -n1 <<<"$out")"; rc=1; fi
 }
-reach() { # HOST URL
-  local code
+reach() { # HOST URL [any]
+  local code any="${3:-}"
   code="$(curl -sS -o /dev/null -m 15 -w '%{http_code}' "$2" 2>/dev/null)"
+  [ -z "$any" ] || [ "$code" = 000 ] || code=200 # any answer will do
   case "$code" in
     2* | 3*) echo "ok    network: $1" ;;
     *) echo "FAIL  network: $1 ($code). Is it in the environment's allowed domains?"; rc=1 ;;
@@ -22,7 +23,7 @@ has() { grep -qx "$1" "$state/profiles" 2>/dev/null; }
 for s in "$state"/*.status; do
   [ -e "$s" ] || { echo "FAIL  setup.sh has not run"; exit 1; }
   if grep -qx ok "$s"; then echo "ok    module $(basename "$s" .status)"
-  else echo "FAIL  module $(basename "$s" .status): $(cat "$s"), see ${s%.status}.log"; rc=1; fi
+  else echo "FAIL  module $(basename "$s" .status): $(cat "$s"), see ${s%.status}.log"; tail -n 5 "${s%.status}.log" | cut -c1-300 | sed 's/^/      | /'; rc=1; fi
 done
 if [ -e "$state/pstack.status" ]; then
   check pstack bash -c 'claude plugin list | grep -A3 "pstack@cursor-plugins" | tr -d "\n" | grep enabled'
@@ -31,10 +32,20 @@ fi
 if has logos; then
   check nix nix --version
   check rust cargo --version
-  check basecamp ls /opt/basecamp-dev/bin/logos-basecamp-dev
+  if [ ! -e /opt/basecamp-dev ] && [ -e /tmp/ca-basecamp-build.lock ] && ! flock -n /tmp/ca-basecamp-build.lock true; then
+    echo "note  basecamp: still being finished in the background, see /tmp/ca-basecamp-build.log"
+  else
+    check basecamp ls /opt/basecamp-dev/bin/logos-basecamp-dev
+  fi
+  if [ -e /tmp/ca-session-start.ran ]; then echo "ok    session-start hook"
+  else echo "FAIL  session-start hook has not run (CLAUDE_CODE_REMOTE=${CLAUDE_CODE_REMOTE:-unset}). Run in the repository: CLAUDE_CODE_REMOTE=true ca-session-start"; rc=1; fi
+  if [ -n "${LOGOS_BASECAMP_DEV:-}" ]; then echo "ok    settings: LOGOS_BASECAMP_DEV is set"
+  else echo "FAIL  settings: LOGOS_BASECAMP_DEV is not set, so $claude/settings.json was not read"; rc=1; fi
   check "test framework" ls /opt/logos-qt-mcp/test-framework/framework.mjs
   reach cache.nixos.org https://cache.nixos.org/nix-cache-info
   reach cache.nix.logos.co https://cache.nix.logos.co/public/nix-cache-info
+  # cache.nix.logos.co redirects every download here.
+  reach fsn1.your-objectstorage.com https://fsn1.your-objectstorage.com/ any
 fi
 if has android; then
   check adb adb version

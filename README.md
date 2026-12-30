@@ -29,6 +29,7 @@ For `logos`:
 github.com
 raw.githubusercontent.com
 cache.nix.logos.co
+fsn1.your-objectstorage.com
 cache.nixos.org
 releases.nixos.org
 static.rust-lang.org
@@ -44,7 +45,7 @@ raw.githubusercontent.com
 dl.google.com
 ```
 
-Two of these are never allowed by default: `cache.nix.logos.co` (prebuilt Logos packages) and `dl.google.com` (the Android SDK, and most of what Gradle gets from `maven.google.com`). The [docs](https://code.claude.com/docs/en/cloud-environments) list the others as allowed by **Allow package managers**, but [measurements in real sessions](https://github.com/pr0d1r2/claudinix/blob/main/docs/FACTS.md) found several refused until added by name. Listing them again does no harm.
+Three of these are never allowed by default: `cache.nix.logos.co` (prebuilt Logos packages), `fsn1.your-objectstorage.com` (where that cache redirects every download; without it Nix would have to compile everything) and `dl.google.com` (the Android SDK, and most of what Gradle gets from `maven.google.com`). The [docs](https://code.claude.com/docs/en/cloud-environments) list the others as allowed by **Allow package managers**, but [measurements in real sessions](https://github.com/pr0d1r2/claudinix/blob/main/docs/FACTS.md) found several refused until added by name. Listing them again does no harm.
 
 ### 3. Setup script
 
