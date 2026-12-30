@@ -85,12 +85,14 @@ fetch_repo() {
     out="$dir.out/$rev/source"
     mkdir -p "$out"
     # git archive is what GitHub's archives are made with, so the hash agrees.
-    if ! git -C "$dir" archive "$rev" 2>>"$dir.err" | tar -x -C "$out"; then
+    # -P: without it tar first writes an empty file for a symlink with an absolute
+    # target, and silently leaves it there if the file's inode seems to change.
+    if ! git -C "$dir" archive "$rev" 2>>"$dir.err" | tar -xP -C "$out"; then
       echo "FAIL $slug@${rev:0:8}: $(tail -n1 "$dir.err")"; rc=1; continue
     fi
     got="$(nix-store --add-fixed --recursive sha256 "$out")"
     if [ "$got" != "$path" ]; then
-      echo "FAIL $slug@${rev:0:8}: the git tree does not match the lock's narHash $hash"; rc=1
+      echo "FAIL $slug@${rev:0:8}: the git tree gives $got, not the lock's $hash"; rc=1
     fi
     rm -rf "$out"
   done <"$dir.todo"

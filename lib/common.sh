@@ -47,7 +47,8 @@ install_skill() {
   cp -r "$CA_DIR/skills/$1" "$CLAUDE_HOME/skills/$1"
 }
 
-# User settings for the session: environment variables and the start hook.
+# Environment variables for the session. Not hooks: a cloud session only runs
+# those of its repository or organization.
 write_settings() {
   local file="$CLAUDE_HOME/settings.json" env='{}'
   [ -s "$file" ] || echo '{}' >"$file"
@@ -59,12 +60,6 @@ write_settings() {
   [ ! -d /opt/android-sdk ] ||
     env="$(jq '.ANDROID_HOME = "/opt/android-sdk" | .ANDROID_SDK_ROOT = .ANDROID_HOME' <<<"$env")"
   jq --argjson env "$env" '.env += $env' "$file" >"$file.tmp" && mv "$file.tmp" "$file"
-  if [ -e "$CA_BIN/ca-session-start" ]; then
-    jq --arg hook "$CA_BIN/ca-session-start" '
-      .hooks.SessionStart = [.hooks.SessionStart[]? | select(any(.hooks[]; .command == $hook) | not)]
-        + [{hooks: [{type: "command", command: $hook, timeout: 600}]}]
-    ' "$file" >"$file.tmp" && mv "$file.tmp" "$file"
-  fi
 }
 
 # User instructions for the session. Only the block between the markers is ours.

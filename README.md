@@ -90,7 +90,27 @@ The result is cached for about two days if setup takes less than about five minu
 
 `setup.sh` exits 0 even if a module fails, because a failing setup script can stop the session from starting. The agent is told about the failure in `/root/.claude/CLAUDE.md`, and the logs are in `/var/lib/ca`. To retry inside a session: `/opt/ca/setup.sh logos`. Only an unknown option exits non-zero.
 
-Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment is cached. `logos` downloads the most: `logos android` took 212 seconds on 4 cores with a fast connection, and hit the deadline with a slow one (4 MB/s). If Basecamp is cut off, the next session finishes it in the background and tells the agent to wait. Separate environments for `logos` and `android` leave more room.
+Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment is cached. `logos` downloads the most: `logos android` took 212 seconds on 4 cores with a fast connection, and hit the deadline with a slow one (4 MB/s). If Basecamp is cut off, `ca-session-start` finishes it in the background of each session. Separate environments for `logos` and `android` leave more room.
+
+## Prepare a Logos repository automatically
+
+A cloud session only runs hooks from its repository or organization, not ones a setup script writes. So the agent is instructed to run `ca-session-start` itself. To make it certain for a repository, add this to its `.claude/settings.json`; it does nothing on machines without this setup:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "! command -v ca-session-start >/dev/null || ca-session-start", "timeout": 600 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+These hooks do not run in sessions with several repositories or in a project's cloud threads.
 
 ## Add an option
 
@@ -104,7 +124,7 @@ Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment
 
 ## Notes
 
-- **Nix and GitHub.** The cloud refuses the source archives that Nix `github:` inputs download. `ca-nix-prefetch` fetches the same revisions over git and adds them to the Nix store, where Nix finds them by hash. A session-start hook runs it on the session's repository.
+- **Nix and GitHub.** The cloud refuses the source archives that Nix `github:` inputs download. `ca-nix-prefetch` fetches the same revisions over git and adds them to the Nix store, where Nix finds them by hash. The agent is told to run `ca-session-start`, which does this for the repository, before using Nix.
 - **Emulator without KVM.** `ca-android` uses KVM if the VM has it and software emulation otherwise. On 4 cores without KVM, an API 34 emulator took 5 to 6 minutes to boot, and each look at the screen or tap by text about 20 seconds. Host rendering crashes there, so Android renders itself.
 - **Cache keys.** The `public:` key in logos-basecamp's `flake.nix` does not match `cache.nix.logos.co/public`. The ones in [`modules/nix.sh`](modules/nix.sh) do, checked against live signatures.
 - The `android` option accepts the Android SDK licence.

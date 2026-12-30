@@ -37,8 +37,9 @@ if has logos; then
   else
     check basecamp ls /opt/basecamp-dev/bin/logos-basecamp-dev
   fi
-  if [ -e /tmp/ca-session-start.ran ]; then echo "ok    session-start hook"
-  else echo "FAIL  session-start hook has not run (CLAUDE_CODE_REMOTE=${CLAUDE_CODE_REMOTE:-unset}). Run in the repository: CLAUDE_CODE_REMOTE=true ca-session-start"; rc=1; fi
+  if [ ! -e /tmp/ca-session-start.ran ]; then echo "note  ca-session-start has not run yet: run it in the repository before using Nix"
+  elif grep -q '^FAIL' /tmp/ca-session-start.ran; then echo "FAIL  Nix sources:"; sed 's/^/      | /' /tmp/ca-session-start.ran; rc=1
+  else echo "ok    ca-session-start: $(tail -n1 /tmp/ca-session-start.ran)"; fi
   if [ -n "${LOGOS_BASECAMP_DEV:-}" ]; then echo "ok    settings: LOGOS_BASECAMP_DEV is set"
   else echo "FAIL  settings: LOGOS_BASECAMP_DEV is not set, so $claude/settings.json was not read"; rc=1; fi
   check "test framework" ls /opt/logos-qt-mcp/test-framework/framework.mjs
