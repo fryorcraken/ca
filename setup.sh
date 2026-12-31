@@ -37,7 +37,7 @@ run_module base
 
 if [ "$pstack" = 1 ]; then run_module pstack & fi
 if has logos; then
-  run_module rust &
+  { run_module rust && run_module scaffold; } &
   { run_module nix && run_module logos; } &
 fi
 if has android; then run_module android & fi

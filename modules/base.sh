@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # Tools every profile needs. Most are already in the cloud image.
+link_bin ca-doctor
 pkgs=(git jq shellcheck python3 curl xz-utils unzip)
 missing=()
 for p in "${pkgs[@]}"; do
@@ -15,4 +16,3 @@ if [ "${#missing[@]}" -gt 0 ]; then
   apt-get update -qq || true
   apt-get install -y -qq --no-install-recommends "${missing[@]}"
 fi
-link_bin ca-doctor

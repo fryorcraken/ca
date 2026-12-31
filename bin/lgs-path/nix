@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The `nix` that lgs runs. lgs names flakes as github:OWNER/REPO[/REF][?dir=D][#ATTR],
+# which Nix downloads as an archive, and the cloud refuses those. Fetch them over git.
+here="$(cd "$(dirname "$0")" && pwd)"
+args=()
+for a in "$@"; do
+  if [[ "$a" =~ ^github:([^/?#]+)/([^/?#]+)(/([^?#]+))?(\?([^#]*))?(#.*)?$ ]]; then
+    ref="${BASH_REMATCH[4]}" query="${BASH_REMATCH[6]}" attr="${BASH_REMATCH[7]}"
+    a="git+https://github.com/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}?shallow=1"
+    if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then a+="&rev=$ref"; elif [ -n "$ref" ]; then a+="&ref=$ref"; fi
+    a+="${query:+&$query}$attr"
+  fi
+  args+=("$a")
+done
+PATH="${PATH//"$here:"/}"
+exec nix "${args[@]}"

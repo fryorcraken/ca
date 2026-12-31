@@ -32,6 +32,7 @@ fi
 if has logos; then
   check nix nix --version
   check rust cargo --version
+  check lgs lgs --version
   if [ ! -e /opt/basecamp-dev ] && [ -e /tmp/ca-basecamp-build.lock ] && ! flock -n /tmp/ca-basecamp-build.lock true; then
     echo "note  basecamp: still being finished in the background, see /tmp/ca-basecamp-build.log"
   else

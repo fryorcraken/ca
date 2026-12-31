@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# lgs, with a `nix` that can fetch from GitHub in a cloud session.
+PATH="$(dirname "$(readlink -f "$0")")/lgs-path:$PATH" exec /opt/logos-scaffold/bin/lgs "$@"

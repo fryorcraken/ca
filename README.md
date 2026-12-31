@@ -6,7 +6,7 @@ It prepares a [Claude Code cloud environment](https://code.claude.com/docs/en/cl
 
 | Option | Installs | Agents check their work with |
 | --- | --- | --- |
-| `logos` | Nix with the Logos caches, Rust 1.98.1, a prebuilt Basecamp with its QML inspector | `ca-basecamp`: click, type and take screenshots in the real app, headless |
+| `logos` | Nix with the Logos caches, Rust 1.98.1, [logos-scaffold](https://github.com/logos-co/scaffold) (`lgs`, the latest release), a prebuilt Basecamp with its QML inspector | `ca-basecamp`: click, type and take screenshots in the real app, headless |
 | `android` | Android SDK, an emulator image | `ca-android`: the same, in an emulator |
 | *(always)* | [pstack](https://github.com/cursor/plugins/tree/main/pstack) and [its model choices](files/pstack-models.md) | |
 | `no-pstack` | leaves pstack out | |
@@ -154,5 +154,6 @@ The hook does not run in sessions with several repositories or in a project's th
 - **Nix and GitHub.** The cloud refuses the source archives that Nix `github:` inputs download. `ca-nix-prefetch` fetches the same revisions over git and adds them to the Nix store, where Nix finds them by hash. The agent is told to run `ca-session-start`, which does this for the repository, before using Nix.
 - **Emulator without KVM.** `ca-android` uses KVM if the VM has it and software emulation otherwise. On 4 cores without KVM, an API 34 emulator took 5 to 6 minutes to boot, and each look at the screen or tap by text about 20 seconds. Host rendering crashes there, so Android renders itself.
 - **Cache keys.** The `public:` key in logos-basecamp's `flake.nix` does not match `cache.nix.logos.co/public`. The ones in [`modules/nix.sh`](modules/nix.sh) do, checked against live signatures.
+- **logos-scaffold.** Always the latest release. It refuses a `scaffold.toml` from an older one: run `lgs init` in the project to migrate it. `lgs` runs through [a wrapper](bin/lgs) that makes Nix fetch `github:` flakes over git.
 - The `android` option accepts the Android SDK licence.
 - `CA_ANDROID_API`, `CA_ANDROID_ABI`, `CA_ANDROID_PLATFORM`, `CA_ANDROID_BUILD_TOOLS` and `CA_RUST_VERSION` change versions; set them in front of `setup.sh`.

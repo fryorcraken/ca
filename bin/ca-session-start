@@ -18,8 +18,21 @@ if [ ! -e /opt/basecamp-dev ]; then
   echo "The environment setup did not finish Basecamp. It is being finished in the background: wait for 'done' in /tmp/ca-basecamp-build.log before running a Basecamp app. If it fails, the log says what to do."
 fi
 
+# The repository's own flakes, and those that scaffold.toml makes lgs build.
+from=()
+[ -z "$(git ls-files '*flake.lock' 'flake.lock' 2>/dev/null)" ] || from+=(.)
+if [ -f scaffold.toml ]; then
+  while IFS= read -r repo; do from+=("$repo"); done < <(python3 - <<'PY'
+import re, tomllib
+for repo in tomllib.load(open("scaffold.toml", "rb")).get("repos", {}).values():
+    m = re.fullmatch(r"(?:github:|https://github\.com/)([^/]+/[^/]+?)(?:\.git)?", repo.get("source", ""))
+    if m and repo.get("build") == "nix-flake" and repo.get("pin"):
+        print(f"https://github.com/{m[1]}@{repo['pin']}")
+PY
+  )
+fi
 # A few seconds when nothing changed since the last run.
-if [ -n "$(git ls-files '*flake.lock' 'flake.lock' 2>/dev/null)" ]; then
-  timeout 540 ca-nix-prefetch . 2>&1 | tail -n 20 | tee "$ran"
+if [ "${#from[@]}" -gt 0 ]; then
+  timeout 540 ca-nix-prefetch "${from[@]}" 2>&1 | tail -n 20 | tee "$ran"
 fi
 exit 0

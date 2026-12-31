@@ -21,10 +21,12 @@ locks=()
 for arg in "$@"; do
   case "$arg" in
     https://*)
-      url="${arg%@*}"; ref=()
-      [ "$url" = "$arg" ] || ref=(--branch "${arg##*@}")
+      url="${arg%@*}"; ref=HEAD
+      [ "$url" = "$arg" ] || ref="${arg##*@}"
       dir="$work/repo${#locks[@]}"
-      git clone --quiet --depth 1 "${ref[@]}" "$url" "$dir" || exit 1
+      git init --quiet "$dir"
+      git -C "$dir" fetch --quiet --depth 1 "$url" "$ref" || exit 1
+      git -C "$dir" show FETCH_HEAD:flake.lock >"$dir/flake.lock" || exit 1
       locks+=("$dir/flake.lock") ;;
     *)
       if [ -d "$arg" ]; then
