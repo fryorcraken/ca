@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# The Pebble tool. Without a display, its emulator draws to none, so several
+# watches can run at once; the tool's own --vnc allows only one.
+if [ -z "${DISPLAY:-}" ]; then
+  export SDL_VIDEODRIVER="${SDL_VIDEODRIVER:-dummy}" SDL_AUDIODRIVER="${SDL_AUDIODRIVER:-dummy}"
+fi
+export PYTHONWARNINGS="${PYTHONWARNINGS:-ignore}"
+exec /opt/pebble-tool/bin/pebble "$@"

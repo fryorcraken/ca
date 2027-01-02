@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Set up a Claude Code cloud environment.
 #
-#   setup.sh [logos] [android] [no-pstack]
+#   setup.sh [logos] [android] [pebble] [no-pstack]
 #
 # Runs as root on Ubuntu 24.04, before Claude Code starts. Modules run in
 # parallel under one deadline, because a setup longer than about five minutes
@@ -14,12 +14,12 @@ export CA_DIR
 # shellcheck source=lib/common.sh
 . "$CA_DIR/lib/common.sh"
 
-usage() { echo "usage: setup.sh [logos] [android] [no-pstack]" >&2; }
+usage() { echo "usage: setup.sh [logos] [android] [pebble] [no-pstack]" >&2; }
 
 profiles=() pstack=1
 for arg in "$@"; do
   case "$arg" in
-    logos | android) profiles+=("$arg") ;;
+    logos | android | pebble) profiles+=("$arg") ;;
     no-pstack) pstack=0 ;;
     *) echo "setup.sh: unknown option '$arg'" >&2; usage; exit 2 ;;
   esac
@@ -41,6 +41,7 @@ if has logos; then
   { run_module nix && run_module logos; } &
 fi
 if has android; then run_module android & fi
+if has pebble; then run_module pebble & fi
 wait
 
 write_settings

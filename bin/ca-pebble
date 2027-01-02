@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Run emulated Pebble watches and use an app in them as a person would.
+set -uo pipefail
+
+watches=(emery gabbro flint)
+state="${TMPDIR:-/tmp}/pb-emulator.json" # kept by the pebble tool
+data="${XDG_DATA_HOME:-$HOME/.local/share}/pebble-sdk"
+
+usage() {
+  cat >&2 <<'E2'
+usage: ca-pebble [WATCH] COMMAND
+WATCH is emery (Time 2, the default), gabbro (Round 2), flint (2 Duo) or all.
+  start               boot the watch; other commands do it if needed
+  status              stopped or running
+  install [PBW]       install an app and open it (default: this project's build)
+  press BUTTON [N]    press back, up, select or down, N times
+  hold BUTTON [MS]    hold a button (default 1000 ms)
+  shot [FILE]         screenshot (default /tmp/pebble-WATCH.png)
+  message KEY=VALUE.. send an AppMessage from the phone to this project's app
+  logs                the app's logs and crashes since the watch booted
+  stop                shut down, keeping installed apps
+  wipe                shut down and forget everything
+For anything else: pebble COMMAND --emulator WATCH
+E2
+  exit 2
+}
+die() { echo "ca-pebble: $*" >&2; exit 1; }
+
+case "${1:-}" in emery | gabbro | flint | all) watch="$1"; shift ;; *) watch=emery ;; esac
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+
+if [ "$watch" = all ]; then
+  [ "$cmd" != shot ] || [ $# = 0 ] || die "'all shot' takes no file name: it writes /tmp/pebble-WATCH.png"
+  pids=() rc=0
+  for w in "${watches[@]}"; do
+    { "$0" "$w" "$cmd" "$@" 2>&1 | sed -u "s/^/$w: /"; } & pids+=($!)
+  done
+  for p in "${pids[@]}"; do wait "$p" || rc=$?; done
+  exit "$rc"
+fi
+
+log="/tmp/ca-pebble-$watch.log"
+# The processes of this watch that are alive.
+pids() {
+  local p
+  for p in $(jq -r --arg w "$watch" '.[$w] // {} | .[] | .qemu.pid, .pypkjs.pid' "$state" 2>/dev/null); do
+    grep -qsE 'qemu-pebble|pypkjs' "/proc/$p/cmdline" && echo "$p"
+  done
+}
+running() { [ "$(pids | wc -l)" = 2 ]; }
+run() { timeout "${limit:-60}" pebble "$@" --emulator "$watch" </dev/null; }
+
+kill_watch() {
+  local p
+  for p in $(pids); do kill "$p" 2>/dev/null; done
+  pkill -f "pebble-tool.* logs .*--emulator $watch\$"
+  # A watch that hung while booting is not in the tool's list yet.
+  pkill -f "qemu-pebble .*/$watch/qemu/"
+  for _ in $(seq 20); do pgrep -f "qemu-pebble .*/$watch/qemu/" >/dev/null || return 0; sleep .25; done
+  pkill -KILL -f "qemu-pebble .*/$watch/qemu/"
+}
+
+start() {
+  running && return
+  # One at a time: the tool keeps all watches in one file, without a lock.
+  exec 9>/tmp/ca-pebble.lock
+  flock 9
+  if ! running; then
+    kill_watch
+    # Releasing the buttons changes nothing: `pebble ping` would leave a
+    # notification on the screen. The limit is for a watch that dies while
+    # booting, which the tool waits for.
+    limit=60 run emu-button release >"$log.boot" 2>&1 9>&- ||
+      { kill_watch; tail -n 5 "$log.boot" >&2; die "$watch did not boot, see $log.boot"; }
+    setsid nohup pebble logs --no-color --emulator "$watch" >"$log" 2>&1 </dev/null 9>&- &
+    for _ in $(seq 20); do pgrep -f "pebble-tool.* logs .*--emulator $watch\$" >/dev/null && break; sleep .25; done
+    sleep 1 # until it listens
+  fi
+  exec 9>&-
+}
+
+# Key names are those in package.json; the build numbers them.
+message() {
+  local keys=build/js/message_keys.json arg key value args=()
+  [ -f package.json ] || die "run this in the app's project, after 'pebble build'"
+  for arg in "$@"; do
+    [[ "$arg" == *=* ]] || usage
+    key="${arg%%=*}" value="${arg#*=}"
+    if [[ ! "$key" =~ ^[0-9]+$ ]]; then
+      key="$(jq -er --arg k "$key" '.[$k]' "$keys" 2>/dev/null)" || die "no message key '${arg%%=*}' in $keys"
+    fi
+    if [[ "$value" =~ ^-?[0-9]+$ ]]; then args+=(--int "$key=$value"); else args+=(--string "$key=$value"); fi
+  done
+  run send-app-message "${args[@]}"
+}
+
+case "$cmd" in
+  start) start && echo "$watch is running" ;;
+  status) if running; then echo running; else echo stopped; fi ;;
+  install) [ $# -le 1 ] || usage; start; limit=120 run install "$@" ;;
+  press) [[ $# -ge 1 && "${2:-1}" =~ ^[0-9]+$ ]] || usage; start; run emu-button click "$1" --repeat "${2:-1}" ;;
+  hold) [[ $# -ge 1 && "${2:-1000}" =~ ^[0-9]+$ ]] || usage; start; run emu-button click "$1" --duration "${2:-1000}" ;;
+  shot)
+    f="${1:-/tmp/pebble-$watch.png}"
+    start
+    rm -f "$f"
+    out="$(run screenshot --no-open "$f" 2>&1)" || die "no screenshot: $out"
+    echo "$f" ;;
+  message) [ $# -gt 0 ] || usage; start; message "$@" ;;
+  # PHONESIM lines are the simulated phone complaining about itself.
+  logs) [ -f "$log" ] || die "$watch has not run"; grep -v '\[PHONESIM\]' "$log" || true ;;
+  stop) kill_watch ;;
+  wipe) kill_watch; rm -rf "${data:?}"/*.*/"$watch" ;;
+  *) usage ;;
+esac

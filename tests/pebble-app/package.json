@@ -1,0 +1,16 @@
+{
+  "name": "ca-test",
+  "author": "ca",
+  "version": "1.0.0",
+  "private": true,
+  "pebble": {
+    "displayName": "CA Test",
+    "uuid": "7f0c4b0e-5d5c-4a57-9a5f-1f6f0b8f2c11",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": ["emery", "gabbro", "flint"],
+    "watchapp": { "watchface": false },
+    "messageKeys": ["Text"],
+    "resources": { "media": [] }
+  }
+}

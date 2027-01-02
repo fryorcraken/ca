@@ -8,6 +8,7 @@ It prepares a [Claude Code cloud environment](https://code.claude.com/docs/en/cl
 | --- | --- | --- |
 | `logos` | Nix with the Logos caches, Rust 1.98.1, [logos-scaffold](https://github.com/logos-co/scaffold) (`lgs`, the latest release), a prebuilt Basecamp with its QML inspector | `ca-basecamp`: click, type and take screenshots in the real app, headless |
 | `android` | Android SDK, an emulator image | `ca-android`: the same, in an emulator |
+| `pebble` | Pebble SDK 4.44 and its tool, with emulated watches: Time 2, Round 2 and 2 Duo | `ca-pebble`: press buttons, send messages and take screenshots, on all three at once |
 | *(always)* | [pstack](https://github.com/cursor/plugins/tree/main/pstack) and [its model choices](files/pstack-models.md) | |
 | `no-pstack` | leaves pstack out | |
 
@@ -21,7 +22,7 @@ To change an existing environment, hover over its row in the same list and selec
 
 ### 2. Network access
 
-Select **Limited**, keep **Allow package managers** checked, and paste the block for your option into **Allowed domains**, one domain per line. For both options, paste both.
+Select **Limited**, keep **Allow package managers** checked, and paste the block for your option into **Allowed domains**, one domain per line. For several options, paste each block.
 
 For `logos`:
 
@@ -45,7 +46,18 @@ raw.githubusercontent.com
 dl.google.com
 ```
 
-Three of these are never allowed by default: `cache.nix.logos.co` (prebuilt Logos packages), `fsn1.your-objectstorage.com` (where that cache redirects every download; without it Nix would have to compile everything) and `dl.google.com` (the Android SDK, and most of what Gradle gets from `maven.google.com`). The [docs](https://code.claude.com/docs/en/cloud-environments) list the others as allowed by **Allow package managers**, but [measurements in real sessions](https://github.com/pr0d1r2/claudinix/blob/main/docs/FACTS.md) found several refused until added by name. Listing them again does no harm.
+For `pebble`:
+
+```
+github.com
+raw.githubusercontent.com
+sdk.repebble.com
+developer.repebble.com
+```
+
+`developer.repebble.com` is the documentation, for the agent to read. `dash.repebble.com` is not needed: the script gets the SDK from `sdk.repebble.com` and checks it against known hashes.
+
+Five of these are never allowed by default: `cache.nix.logos.co` (prebuilt Logos packages), `fsn1.your-objectstorage.com` (where that cache redirects every download; without it Nix would have to compile everything), `dl.google.com` (the Android SDK, and most of what Gradle gets from `maven.google.com`), and the two `repebble.com` hosts. The [docs](https://code.claude.com/docs/en/cloud-environments) list the others as allowed by **Allow package managers**, but [measurements in real sessions](https://github.com/pr0d1r2/claudinix/blob/main/docs/FACTS.md) found several refused until added by name. Listing them again does no harm.
 
 ### 3. Setup script
 
@@ -63,6 +75,7 @@ git -C /opt/ca pull --ff-only || true
 | --- | --- |
 | `/opt/ca/setup.sh logos` | Logos and pstack |
 | `/opt/ca/setup.sh android` | Android and pstack |
+| `/opt/ca/setup.sh pebble` | Pebble and pstack |
 | `/opt/ca/setup.sh logos android` | both and pstack |
 | `/opt/ca/setup.sh logos no-pstack` | Logos only |
 
@@ -109,7 +122,7 @@ A [project](https://code.claude.com/docs/en/claude-projects) on claude.ai runs i
 
 `setup.sh` exits 0 even if a module fails, because a failing setup script can stop the session from starting. The agent is told about the failure in `/root/.claude/CLAUDE.md`, and the logs are in `/var/lib/ca`. To retry inside a session: `/opt/ca/setup.sh logos`. Only an unknown option exits non-zero.
 
-Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment is cached. `logos` downloads the most: `logos android` took 212 seconds on 4 cores with a fast connection, and hit the deadline with a slow one (4 MB/s). If Basecamp is cut off, `ca-session-start` finishes it in the background of each session. Separate environments for `logos` and `android` leave more room.
+Modules share a deadline of 280 seconds (`CA_DEADLINE`), so that the environment is cached. `logos` downloads the most: `logos android` took 212 seconds on 4 cores with a fast connection, and hit the deadline with a slow one (4 MB/s). If Basecamp is cut off, `ca-session-start` finishes it in the background of each session. Separate environments for `logos` and `android` leave more room. `pebble` adds little: alone, it took 24 seconds with a fast connection (240 MB).
 
 ## Prepare a Logos repository
 
@@ -147,7 +160,8 @@ The hook does not run in sessions with several repositories or in a project's th
 
 ## Tests
 
-`tests/android.sh` builds a small app, then installs and uses it in the emulator. Run it after `setup.sh android`.
+- `tests/android.sh`, after `setup.sh android`, builds a small app, then installs and uses it in the emulator.
+- `tests/pebble.sh`, after `setup.sh pebble`, does the same on the three watches, in about 40 seconds. Give it a directory to keep the screenshots.
 
 ## Notes
 
@@ -155,5 +169,6 @@ The hook does not run in sessions with several repositories or in a project's th
 - **Emulator without KVM.** `ca-android` uses KVM if the VM has it and software emulation otherwise. On 4 cores without KVM, an API 34 emulator took 5 to 6 minutes to boot, and each look at the screen or tap by text about 20 seconds. Host rendering crashes there, so Android renders itself.
 - **Cache keys.** The `public:` key in logos-basecamp's `flake.nix` does not match `cache.nix.logos.co/public`. The ones in [`modules/nix.sh`](modules/nix.sh) do, checked against live signatures.
 - **logos-scaffold.** Always the latest release. It refuses a `scaffold.toml` from an older one: run `lgs init` in the project to migrate it. `lgs` runs through [a wrapper](bin/lgs) that makes Nix fetch `github:` flakes over git.
-- The `android` option accepts the Android SDK licence.
+- **Pebble and Bluetooth.** An agent cannot test the phone disconnecting. `pebble emu-bt-connection --connected no` succeeds, but with SDK 4.44 the emulated watch reconnects at once and the app is never told.
+- The `android` option accepts the Android SDK licence. The `pebble` option accepts Pebble's [terms of use](https://developer.repebble.com/legal/terms-of-use/index.html) and [developer licence](https://developer.repebble.com/legal/sdk-license/index.html).
 - `CA_ANDROID_API`, `CA_ANDROID_ABI`, `CA_ANDROID_PLATFORM`, `CA_ANDROID_BUILD_TOOLS` and `CA_RUST_VERSION` change versions; set them in front of `setup.sh`.

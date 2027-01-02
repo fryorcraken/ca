@@ -56,4 +56,14 @@ if has android; then
   if [ -w /dev/kvm ]; then echo "ok    KVM"; else echo "note  no KVM: the emulator works, slowly"; fi
   reach dl.google.com https://dl.google.com/android/repository/repository2-3.xml
 fi
+if has pebble; then
+  check pebble pebble --version
+  # shellcheck disable=SC2016
+  check "pebble SDK" bash -c 'ls "$HOME"/.local/share/pebble-sdk/SDKs/*/toolchain/bin/qemu-pebble'
+  # Boots a watch, and stops it unless it was running.
+  # shellcheck disable=SC2016
+  check "pebble emulator" bash -c 's="$(ca-pebble flint status)"; ca-pebble flint start || exit 1; [ "$s" = running ] || ca-pebble flint stop'
+  reach sdk.repebble.com https://sdk.repebble.com/v1/files/sdk-core/latest
+  reach developer.repebble.com https://developer.repebble.com/llms.txt
+fi
 exit "$rc"
